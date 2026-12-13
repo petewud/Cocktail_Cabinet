@@ -7,7 +7,16 @@ import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import android.os.Handler
+import android.os.Looper
+import java.net.URLEncoder
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import androidx.lifecycle.AndroidViewModel
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -22,15 +31,19 @@ data class Ing(val name: String, val amount: String)
 data class Category(val name: String, val icon: String)
 data class Recipe(val id: String, val name: String, val category: String,
                   val ingredients: List<Ing>, val method: String,
-                  val favourite: Boolean = false, val photo: String = "")
+                  val favourite: Boolean = false, val photo: String = "",
+                  val notes: String = "", val rating: Int = 0)
 data class BarItem(val id: String, val name: String, val ml: Int, val size: Int = 0)
-data class Saved(val recipes: List<Recipe>, val categories: List<Category>, val bar: List<BarItem>)
+data class Made(val id: String, val name: String, val time: Long)
+data class Online(val id: String, val name: String, val ingredients: List<Ing>, val instructions: String, val thumb: String)
+data class Saved(val recipes: List<Recipe>, val categories: List<Category>, val bar: List<BarItem>, val history: List<Made> = emptyList())
 data class Backup(val saved: Saved, val photos: Map<String, String>)
 data class Shop(val name: String, val unlocks: List<String>, val total: Int)
 data class Use(val ing: Ing, val item: BarItem?, val ml: Int, val viaAlt: Boolean)
 
 const val ALL = "All"
 const val CAN = "Can make now"
+const val RECENT = "Recently made"
 
 val SUGGEST: List<Pair<String, Int>> = listOf(
     "Gin" to 700, "London Dry Gin" to 700, "Sloe Gin" to 700, "Vodka" to 700, "White Rum" to 700, "Dark Rum" to 700,
@@ -72,6 +85,7 @@ val SUBS: Map<String, List<String>> = mapOf(
     "cognac" to listOf("brandy"), "brandy" to listOf("cognac"),
     "ginger beer" to listOf("ginger ale"), "ginger ale" to listOf("ginger beer"),
     "elderflower" to listOf("st germain"), "espresso" to listOf("coffee"),
+    "kahlua" to listOf("coffee liqueur", "tia maria"),
     "orgeat" to listOf("amaretto"), "pisco" to listOf("white rum", "vodka")
 )
 
@@ -139,6 +153,66 @@ fun loadBmp(f: File, max: Int): Bitmap? = try {
         BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = s })
     }
 } catch (e: Exception) { null }
+
+fun fix(r: Recipe) = r.copy(notes = (r.notes as String?) ?: "", photo = (r.photo as String?) ?: "")
+
+fun fmtNum(v: Double) = if (v == Math.floor(v)) v.toInt().toString() else String.format("%.1f", v)
+fun scaleAmount(a: String, f: Int): String {
+    if (f == 1) return a
+    val m = Regex("^(\\d+(?:\\.\\d+)?)(.*)$").find(a.trim()) ?: return a
+    return fmtNum(m.groupValues[1].toDouble() * f) + m.groupValues[2]
+}
+
+private val ALIAS = mapOf("light rum" to "White rum", "scotch" to "Scotch whisky", "simple syrup" to "Sugar syrup",
+    "club soda" to "Soda water", "carbonated water" to "Soda water", "coca-cola" to "Cola", "coke" to "Cola",
+    "heavy cream" to "Double cream", "light cream" to "Single cream", "half-and-half" to "Single cream",
+    "whipping cream" to "Double cream", "7-up" to "Lemonade", "sprite" to "Lemonade", "gold rum" to "Dark rum")
+fun alias(n: String) = ALIAS[norm(n)] ?: n.trim()
+
+private val PANTRY = setOf("ice", "water", "sugar", "salt", "mint", "lime", "lemon", "orange", "cherry", "olive", "cucumber",
+    "nutmeg", "cinnamon", "egg", "pepper", "celery", "peel", "slice", "wedge", "twist", "leaves", "powdered", "brown",
+    "white", "cubes", "crushed", "cube", "apple", "strawberries", "strawberry", "raspberries", "pineapple", "cloves", "whipped")
+fun isPantry(n: String) = toks(n).let { t -> t.isNotEmpty() && t.all { it in PANTRY } }
+
+fun convertMeasure(m: String): String {
+    val s = m.trim(); if (s.isEmpty()) return ""
+    val g = Regex("^(?:(\\d+)\\s+)?(?:(\\d+)\\s*/\\s*(\\d+)|(\\d+(?:\\.\\d+)?))\\s*(.*)$").find(s) ?: return s
+    val whole = g.groupValues[1].toDoubleOrNull() ?: 0.0
+    val den = g.groupValues[3].toDoubleOrNull() ?: 0.0
+    val frac = if (den != 0.0) (g.groupValues[2].toDoubleOrNull() ?: 0.0) / den else 0.0
+    val dec = g.groupValues[4].toDoubleOrNull() ?: 0.0
+    val n = whole + frac + dec
+    val rest = g.groupValues[5].lowercase().trim()
+    fun ml(f: Double) = "${Math.round(n * f)} ml"
+    return when {
+        rest.startsWith("oz") -> ml(30.0)
+        rest.startsWith("cl") -> ml(10.0)
+        rest.startsWith("ml") -> ml(1.0)
+        rest.startsWith("tblsp") || rest.startsWith("tbsp") || rest.startsWith("tablespoon") -> ml(15.0)
+        rest.startsWith("tsp") || rest.startsWith("teaspoon") -> "${fmtNum(n)} tsp"
+        rest.startsWith("dash") -> "${fmtNum(n)} dashes"
+        rest.startsWith("part") -> ml(30.0)
+        rest.startsWith("shot") || rest.startsWith("jigger") -> ml(45.0)
+        rest.startsWith("cup") -> ml(240.0)
+        else -> s
+    }
+}
+
+fun apiTerms(n: String): List<String> {
+    val s = norm(n); val tk = toks(n).toSet(); val out = mutableListOf<String>()
+    fun a(k: String, vararg t: String) { if (k in tk || (k.contains(' ') && s.contains(k))) out.addAll(t) }
+    a("gin", "Gin"); a("vodka", "Vodka"); a("tequila", "Tequila"); a("bourbon", "Bourbon"); a("scotch", "Scotch")
+    a("whiskey", "Scotch", "Bourbon"); a("irish", "Irish whiskey"); a("brandy", "Brandy"); a("cognac", "Cognac")
+    if ("rum" in tk) { if ("dark" in tk) out.add("Dark rum") else if ("white" in tk || "light" in tk) out.add("Light rum") else out.addAll(listOf("Light rum", "Dark rum")) }
+    if ("vermouth" in tk) { if ("dry" in tk) out.add("Dry Vermouth") else if ("sweet" in tk) out.add("Sweet Vermouth") else out.addAll(listOf("Dry Vermouth", "Sweet Vermouth")) }
+    a("triple sec", "Triple sec"); a("cointreau", "Triple sec", "Cointreau"); a("amaretto", "Amaretto"); a("campari", "Campari")
+    a("aperol", "Aperol"); a("kahlua", "Kahlua"); a("coffee liqueur", "Kahlua", "Coffee liqueur"); a("baileys", "Baileys irish cream")
+    a("champagne", "Champagne"); a("prosecco", "Champagne"); a("curacao", "Blue Curacao"); a("peach schnapps", "Peach schnapps")
+    a("cacao", "Creme de Cacao"); a("menthe", "Creme de Menthe"); a("cassis", "Creme de Cassis"); a("midori", "Midori melon liqueur")
+    a("sambuca", "Sambuca"); a("absinthe", "Absinthe"); a("drambuie", "Drambuie"); a("galliano", "Galliano")
+    a("sloe gin", "Sloe gin"); a("cherry brandy", "Cherry brandy"); a("apricot brandy", "Apricot brandy"); a("pimms", "Pimm's No.1")
+    return if (out.isEmpty()) listOf(n.trim()) else out.distinct()
+}
 
 private fun seed(): Saved {
     var i = 0
@@ -357,18 +431,26 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     val recipes = mutableStateListOf<Recipe>()
     val categories = mutableStateListOf<Category>()
     val bar = mutableStateListOf<BarItem>()
+    val history = mutableStateListOf<Made>()
+    val onlineResults = mutableStateListOf<Online>()
+    var onlineStatus by mutableStateOf("")
+    var onlineBusy by mutableStateOf(false)
+    var lowPct by mutableIntStateOf(20)
+    var allowSubs by mutableStateOf(true)
     private val app = app
     private val file = File(app.filesDir, "state2.json")
     private val gson = Gson()
+    private val prefs = app.getSharedPreferences("meta", 0)
 
     init {
         val existed = file.exists()
         val s: Saved = try {
             if (existed) gson.fromJson(file.readText(), object : TypeToken<Saved>() {}.type) else seed()
         } catch (e: Exception) { seed() }
-        recipes.addAll(s.recipes); categories.addAll(s.categories); bar.addAll(s.bar)
+        recipes.addAll(s.recipes.map { fix(it) }); categories.addAll(s.categories); bar.addAll(s.bar)
+        history.addAll((s.history as List<Made>?) ?: emptyList())
+        lowPct = prefs.getInt("lowPct", 20); allowSubs = prefs.getBoolean("subs", true)
         val sd = seed()
-        val prefs = app.getSharedPreferences("meta", 0)
         if (existed) {
             val done = prefs.getInt("seedN", 119)
             val have = recipes.map { it.id }.toSet()
@@ -379,8 +461,19 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         save()
     }
 
+    fun updateLow(p: Int) { lowPct = p; prefs.edit().putInt("lowPct", p).apply() }
+    fun updateSubs(b: Boolean) { allowSubs = b; prefs.edit().putBoolean("subs", b).apply() }
+    fun setRating(id: String, v: Int) {
+        val i = recipes.indexOfFirst { it.id == id }
+        if (i >= 0) { recipes[i] = recipes[i].copy(rating = v); save() }
+    }
+    fun lowItems(): List<BarItem> = bar.filter { it.size > 0 && it.ml * 100 <= lowPct * it.size }
+    fun recentRecipes(): List<Recipe> =
+        history.reversed().map { it.id }.distinct().mapNotNull { id -> recipes.firstOrNull { it.id == id } }
+    fun timesMade(id: String) = history.count { it.id == id }
+
     private fun save() {
-        try { file.writeText(gson.toJson(Saved(recipes.toList(), categories.toList(), bar.toList()))) } catch (_: Exception) {}
+        try { file.writeText(gson.toJson(Saved(recipes.toList(), categories.toList(), bar.toList(), history.toList()))) } catch (_: Exception) {}
     }
     fun photoFile(name: String) = File(app.filesDir, name)
     fun newId() = UUID.randomUUID().toString()
@@ -433,10 +526,14 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     fun findItem(n: String): BarItem? =
         bar.firstOrNull { norm(it.name) == norm(n) && it.ml > 0 } ?: bar.firstOrNull { it.ml > 0 && matches(it.name, n) }
     fun has(n: String) = isFree(n) || findItem(n) != null
-    fun missing(r: Recipe): List<Ing> = r.ingredients.filter {
-        val a = it.amount.lowercase()
-        !a.contains("garnish") && !a.contains("rim") && !has(it.name)
+    fun status(ing: Ing): Int {
+        val a = ing.amount.lowercase()
+        if (a.contains("garnish") || a.contains("rim")) return 0
+        if (has(ing.name)) return 0
+        return if (alternativeItems(ing.name).isNotEmpty()) 1 else 2
     }
+    fun missing(r: Recipe): List<Ing> = r.ingredients.filter { val s = status(it); s == 2 || (s == 1 && !allowSubs) }
+    fun swaps(r: Recipe): Int = if (allowSubs) r.ingredients.count { status(it) == 1 } else 0
     fun alternativeItems(n: String): List<BarItem> {
         val key = norm(n)
         val alts = SUBS.entries.filter { key.contains(it.key) }.flatMap { it.value }
@@ -462,20 +559,110 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             .take(40)
     }
 
-    fun plan(r: Recipe): List<Use> = r.ingredients.mapNotNull { ing ->
+    fun plan(r: Recipe, servings: Int = 1): List<Use> = r.ingredients.mapNotNull { ing ->
         if (isFree(ing.name)) return@mapNotNull null
         val ml = usedMl(ing.amount) ?: return@mapNotNull null
         val direct = findItem(ing.name)
         val alt = if (direct == null) alternativeItems(ing.name).firstOrNull() else null
-        Use(ing, direct ?: alt, ml, direct == null && alt != null)
+        Use(ing, direct ?: alt, ml * servings, direct == null && alt != null)
     }
-    fun make(p: List<Use>) {
+    fun make(r: Recipe, p: List<Use>): List<String> {
         p.forEach { u ->
-            val it = u.item ?: return@forEach
-            val i = bar.indexOfFirst { b -> b.id == it.id }
+            val item = u.item ?: return@forEach
+            val i = bar.indexOfFirst { b -> b.id == item.id }
             if (i >= 0) bar[i] = bar[i].copy(ml = maxOf(0, bar[i].ml - u.ml))
         }
+        history.add(Made(r.id, r.name, System.currentTimeMillis()))
+        while (history.size > 200) history.removeAt(0)
         save()
+        val ids = p.mapNotNull { it.item?.id }.toSet()
+        return lowItems().filter { it.id in ids }.map { it.name }
+    }
+
+
+    private fun http(url: String): String? = try {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 8000; c.readTimeout = 10000
+        c.setRequestProperty("User-Agent", "CocktailCabinet/1.0")
+        c.inputStream.bufferedReader().readText()
+    } catch (e: Exception) { null }
+
+    private fun fetchOnline(id: String): Online? {
+        val txt = http("https://www.thecocktaildb.com/api/json/v1/1/lookup.php?i=$id") ?: return null
+        return try {
+            val dr = JSONObject(txt).optJSONArray("drinks")?.getJSONObject(0) ?: return null
+            fun g(k: String) = if (dr.isNull(k)) "" else dr.optString(k).trim()
+            val ings = ArrayList<Ing>()
+            for (i in 1..15) {
+                val n = g("strIngredient$i")
+                if (n.isBlank()) continue
+                ings.add(Ing(alias(n), convertMeasure(g("strMeasure$i"))))
+            }
+            Online(id, g("strDrink"), ings, g("strInstructions"), g("strDrinkThumb"))
+        } catch (e: Exception) { null }
+    }
+
+    private fun canMakeOnline(o: Online) = o.ingredients.all {
+        isFree(it.name) || isPantry(it.name) || has(it.name) || (allowSubs && alternativeItems(it.name).isNotEmpty())
+    }
+
+    fun searchOnline() {
+        if (onlineBusy) return
+        val items = bar.filter { it.ml > 0 }.map { it.name }
+        if (items.isEmpty()) { onlineStatus = "Add some bottles to My Bar first."; return }
+        onlineBusy = true; onlineResults.clear(); onlineStatus = "Searching..."
+        Thread {
+            try {
+                val terms = items.flatMap { apiTerms(it) }.distinct().take(16)
+                val hits = HashMap<String, Int>()
+                val known = recipes.map { norm(it.name) }.toSet()
+                terms.forEach { t ->
+                    val txt = http("https://www.thecocktaildb.com/api/json/v1/1/filter.php?i=" + URLEncoder.encode(t, "UTF-8"))
+                    val arr = try { txt?.let { JSONObject(it).optJSONArray("drinks") } } catch (e: Exception) { null }
+                    if (arr != null) for (k in 0 until arr.length()) {
+                        val dr = arr.getJSONObject(k)
+                        if (norm(dr.optString("strDrink")) !in known) {
+                            val id = dr.optString("idDrink"); hits[id] = (hits[id] ?: 0) + 1
+                        }
+                    }
+                }
+                val cand = hits.entries.sortedByDescending { it.value }.take(90).map { it.key }
+                val pool = Executors.newFixedThreadPool(6)
+                val futures = cand.map { id -> pool.submit(Callable { fetchOnline(id) }) }
+                var done = 0
+                for (f in futures) {
+                    val o = try { f.get() } catch (e: Exception) { null }
+                    done++
+                    if (o != null && canMakeOnline(o) && norm(o.name) !in known) onlineResults.add(o)
+                    onlineStatus = "Checked $done of ${cand.size}. Found ${onlineResults.size} so far..."
+                }
+                pool.shutdown()
+                onlineStatus = if (onlineResults.isEmpty()) "No new recipes found that match your bar."
+                else "Found ${onlineResults.size} recipes you can make."
+            } catch (e: Exception) { onlineStatus = "Search failed: ${e.message}" }
+            onlineBusy = false
+        }.start()
+    }
+
+    private fun downloadPhoto(url: String): String = try {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 8000; c.readTimeout = 10000
+        val bytes = c.inputStream.use { it.readBytes() }
+        val name = "photo_${System.nanoTime()}.jpg"
+        File(app.filesDir, name).writeBytes(bytes)
+        name
+    } catch (e: Exception) { "" }
+
+    fun addOnline(o: Online) {
+        Thread {
+            val ph = if (o.thumb.isNotBlank()) downloadPhoto(o.thumb + "/medium") else ""
+            Handler(Looper.getMainLooper()).post {
+                if (categories.none { it.name == "Online" }) categories.add(Category("Online", "globe"))
+                recipes.add(Recipe(newId(), o.name, "Online", o.ingredients, o.instructions, photo = ph))
+                onlineResults.removeAll { it.id == o.id }
+                save()
+            }
+        }.start()
     }
 
     fun savePhoto(uri: Uri): String? = try {
@@ -502,7 +689,7 @@ class AppVM(app: Application) : AndroidViewModel(app) {
             if (r.photo.isNotBlank() && photoFile(r.photo).exists())
                 photos[r.photo] = Base64.encodeToString(photoFile(r.photo).readBytes(), Base64.NO_WRAP)
         }
-        val json = gson.toJson(Backup(Saved(recipes.toList(), categories.toList(), bar.toList()), photos))
+        val json = gson.toJson(Backup(Saved(recipes.toList(), categories.toList(), bar.toList(), history.toList()), photos))
         app.contentResolver.openOutputStream(uri)!!.use { it.write(json.toByteArray()) }
         "Backup saved"
     } catch (e: Exception) { "Export failed: ${e.message}" }
@@ -511,8 +698,9 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         val txt = app.contentResolver.openInputStream(uri)!!.use { String(it.readBytes()) }
         val b: Backup = gson.fromJson(txt, Backup::class.java)
         b.photos.forEach { (n, d) -> photoFile(n).writeBytes(Base64.decode(d, Base64.NO_WRAP)) }
-        recipes.clear(); categories.clear(); bar.clear()
-        recipes.addAll(b.saved.recipes); categories.addAll(b.saved.categories); bar.addAll(b.saved.bar)
+        recipes.clear(); categories.clear(); bar.clear(); history.clear()
+        recipes.addAll(b.saved.recipes.map { fix(it) }); categories.addAll(b.saved.categories); bar.addAll(b.saved.bar)
+        history.addAll((b.saved.history as List<Made>?) ?: emptyList())
         save()
         "Backup restored"
     } catch (e: Exception) { "Import failed: ${e.message}" }

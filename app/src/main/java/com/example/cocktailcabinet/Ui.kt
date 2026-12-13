@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
@@ -68,7 +69,7 @@ fun iconFor(k: String): ImageVector = ICONS[k] ?: Icons.Filled.LocalBar
 val PALETTE = listOf(Color(0xFFFFB74D), Color(0xFF4DB6AC), Color(0xFFF06292), Color(0xFF9575CD),
     Color(0xFF64B5F6), Color(0xFF81C784), Color(0xFFFF8A65), Color(0xFFFFD54F))
 fun catColor(n: String): Color = when (n) {
-    ALL -> Color(0xFF9575CD); CAN -> Color(0xFF81C784)
+    ALL -> Color(0xFF9575CD); CAN -> Color(0xFF81C784); RECENT -> Color(0xFF64B5F6)
     else -> PALETTE[Math.abs(n.hashCode()) % PALETTE.size]
 }
 val BarBg = Color(0xFF2B1B4D)
@@ -89,6 +90,8 @@ fun App(vm: AppVM) {
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var editor by remember { mutableStateOf<Recipe?>(null) }
     var menu by remember { mutableStateOf(false) }
+    var online by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
     var importUri by remember { mutableStateOf<Uri?>(null) }
 
     val exportL = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -98,7 +101,10 @@ fun App(vm: AppVM) {
 
     val open = vm.recipes.firstOrNull { it.id == openId }
 
-    if (editor != null) {
+    if (online) {
+        BackHandler { online = false }
+        OnlineScreen(vm) { online = false }
+    } else if (editor != null) {
         BackHandler { editor = null }
         RecipeEditor(vm, editor!!, onDone = { editor = null }, onCancel = { editor = null })
     } else if (open != null) {
@@ -116,8 +122,10 @@ fun App(vm: AppVM) {
                         colors = TopAppBarDefaults.topAppBarColors(containerColor = BarBg,
                             titleContentColor = Color.White, actionIconContentColor = Color.White),
                         actions = {
+                            IconButton(onClick = { online = true }) { Icon(Icons.Default.Public, "Find recipes online") }
                             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
                             DropdownMenu(menu, { menu = false }) {
+                                DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; settings = true })
                                 DropdownMenuItem(text = { Text("Export backup") }, onClick = {
                                     menu = false; exportL.launch("cocktail-cabinet-backup.json") })
                                 DropdownMenuItem(text = { Text("Import backup") }, onClick = {
@@ -128,7 +136,10 @@ fun App(vm: AppVM) {
                         listOf("Recipes", "My Bar", "Favourites").forEachIndexed { i, t ->
                             Tab(selected = tab == i, onClick = { tab = i },
                                 selectedContentColor = MaterialTheme.colorScheme.primary,
-                                unselectedContentColor = Color(0xFFB9AED0), text = { Text(t) })
+                                unselectedContentColor = Color(0xFFB9AED0), text = {
+                                    val n = vm.lowItems().size
+                                    if (i == 1 && n > 0) BadgedBox(badge = { Badge { Text("$n") } }) { Text(t) } else Text(t)
+                                })
                         }
                     }
                 }
@@ -137,7 +148,7 @@ fun App(vm: AppVM) {
                 if (tab == 0) FloatingActionButton(
                     containerColor = MaterialTheme.colorScheme.primary,
                     onClick = {
-                        val cat = category?.takeIf { it != ALL && it != CAN } ?: ""
+                        val cat = category?.takeIf { it != ALL && it != CAN && it != RECENT } ?: ""
                         editor = Recipe(vm.newId(), "", cat, listOf(Ing("", "")), "")
                     }) { Icon(Icons.Default.Add, "Add recipe") }
             }
@@ -156,6 +167,7 @@ fun App(vm: AppVM) {
         }
     }
 
+    if (settings) SettingsDialog(vm) { settings = false }
     importUri?.let { u ->
         AlertDialog(onDismissRequest = { importUri = null }, title = { Text("Restore backup?") },
             text = { Text("This replaces all current recipes, categories and bar contents.") },
@@ -192,6 +204,7 @@ fun RecipesTab(vm: AppVM, category: String?, setCategory: (String?) -> Unit, ope
             val tiles = buildList {
                 add(Tile(ALL, ALL, vm.recipes.size, false, Icons.Filled.Apps, catColor(ALL)))
                 add(Tile(CAN, CAN, vm.recipes.count { vm.missing(it).isEmpty() }, false, Icons.Filled.CheckCircle, catColor(CAN)))
+                add(Tile(RECENT, RECENT, vm.recentRecipes().size, false, Icons.Filled.History, catColor(RECENT)))
                 vm.categories.forEach { c ->
                     add(Tile(c.name, c.name, vm.recipes.count { it.category == c.name }, true, iconFor(c.icon), catColor(c.name)))
                 }
@@ -232,13 +245,14 @@ fun RecipesTab(vm: AppVM, category: String?, setCategory: (String?) -> Unit, ope
             val list = when (category) {
                 ALL -> vm.recipes.toList()
                 CAN -> vm.recipes.filter { vm.missing(it).isEmpty() }
+                RECENT -> vm.recentRecipes()
                 else -> vm.recipes.filter { it.category == category }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { setCategory(null) }) { Icon(Icons.Default.ArrowBack, "Back") }
                 Text(category, style = MaterialTheme.typography.titleLarge, color = catColor(category))
             }
-            if (list.isEmpty()) Centered("Nothing here yet.") else RecipeList(vm, list.sortedBy { it.name }, open)
+            if (list.isEmpty()) Centered("Nothing here yet.") else RecipeList(vm, if (category == RECENT) list else list.sortedBy { it.name }, open)
         }
     }
 
@@ -298,6 +312,7 @@ fun RecipeList(vm: AppVM, list: List<Recipe>, open: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
         items(list, key = { it.id }) { r ->
             val miss = vm.missing(r).size
+            val sw = vm.swaps(r)
             val cat = vm.categories.firstOrNull { it.name == r.category }
             val col = catColor(r.category)
             ListItem(
@@ -310,12 +325,15 @@ fun RecipeList(vm: AppVM, list: List<Recipe>, open: (String) -> Unit) {
                     }
                 },
                 headlineContent = { Text(r.name, fontWeight = FontWeight.SemiBold) },
-                supportingContent = { Text(if (r.category.isBlank()) "Uncategorised" else r.category, color = col) },
+                supportingContent = { Text((if (r.category.isBlank()) "Uncategorised" else r.category) + (if (r.rating > 0) "   \u2605 ${r.rating}" else ""), color = col) },
                 trailingContent = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (miss > 0) {
                             Icon(Icons.Default.Warning, "Missing", tint = MaterialTheme.colorScheme.error)
                             Text("$miss", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                        } else if (sw > 0) {
+                            Icon(Icons.Default.SwapHoriz, "Swaps", tint = MaterialTheme.colorScheme.primary)
+                            Text("$sw", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                         } else Icon(Icons.Default.CheckCircle, "Ready", tint = MaterialTheme.colorScheme.secondary)
                         IconButton(onClick = { vm.toggleFav(r.id) }) {
                             Icon(if (r.favourite) Icons.Default.Star else Icons.Outlined.StarBorder, "Favourite",
@@ -333,6 +351,8 @@ fun RecipeDetail(vm: AppVM, r: Recipe, onBack: () -> Unit, onEdit: () -> Unit) {
     val ctx = LocalContext.current
     var confirm by remember { mutableStateOf(false) }
     var makeDlg by remember { mutableStateOf(false) }
+    var servings by remember(r.id) { mutableIntStateOf(1) }
+    var notes by remember(r.id) { mutableStateOf(r.notes) }
     Scaffold(topBar = {
         TopAppBar(
             colors = TopAppBarDefaults.topAppBarColors(containerColor = BarBg, titleContentColor = Color.White,
@@ -351,25 +371,40 @@ fun RecipeDetail(vm: AppVM, r: Recipe, onBack: () -> Unit, onEdit: () -> Unit) {
         Column(Modifier.padding(pad).verticalScroll(rememberScrollState())) {
             if (r.photo.isNotBlank()) PhotoImage(vm, r.photo, Modifier.fillMaxWidth().height(220.dp), 1000)
             Column(Modifier.padding(16.dp)) {
-                Text(if (r.category.isBlank()) "Uncategorised" else r.category, style = MaterialTheme.typography.labelLarge,
-                    color = catColor(r.category))
-                Spacer(Modifier.height(12.dp))
-                Text("Ingredients", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                val miss = vm.missing(r)
+                val made = vm.timesMade(r.id)
+                Text((if (r.category.isBlank()) "Uncategorised" else r.category) +
+                    (if (made > 0) "  -  made $made time" + (if (made == 1) "" else "s") else ""),
+                    style = MaterialTheme.typography.labelLarge, color = catColor(r.category))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    (1..5).forEach { i ->
+                        IconButton(onClick = { vm.setRating(r.id, if (r.rating == i) 0 else i) }, modifier = Modifier.size(40.dp)) {
+                            Icon(if (i <= r.rating) Icons.Default.Star else Icons.Outlined.StarBorder, "Rate $i",
+                                tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ingredients", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f))
+                    Text("Servings", style = MaterialTheme.typography.labelLarge)
+                    IconButton(onClick = { if (servings > 1) servings-- }) { Icon(Icons.Default.Remove, "Fewer") }
+                    Text("$servings", fontWeight = FontWeight.Bold)
+                    IconButton(onClick = { if (servings < 20) servings++ }) { Icon(Icons.Default.Add, "More") }
+                }
                 r.ingredients.forEach { ing ->
-                    val missing = miss.any { it === ing }
+                    val st = vm.status(ing)
                     Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
-                        Icon(if (missing) Icons.Default.Close else Icons.Default.Check, null,
-                            tint = if (missing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary)
+                        Icon(when (st) { 0 -> Icons.Default.Check; 1 -> Icons.Default.SwapHoriz; else -> Icons.Default.Close }, null,
+                            tint = when (st) { 0 -> MaterialTheme.colorScheme.secondary; 1 -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.error })
                         Spacer(Modifier.width(8.dp))
                         Column {
-                            Text("${ing.amount} ${ing.name}".trim())
-                            if (missing) {
-                                val alts = vm.alternatives(ing.name)
-                                Text(if (alts.isEmpty()) "Missing" else "Missing. You could use: ${alts.joinToString(", ")}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (alts.isEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary)
-                            }
+                            Text("${scaleAmount(ing.amount, servings)} ${ing.name}".trim())
+                            if (st == 1) Text("Swap: use ${vm.alternatives(ing.name).joinToString(", ")}" +
+                                (if (!vm.allowSubs) " (substitutes are off in Settings)" else ""),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            if (st == 2) Text("Missing", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         }
                     }
                 }
@@ -380,6 +415,11 @@ fun RecipeDetail(vm: AppVM, r: Recipe, onBack: () -> Unit, onEdit: () -> Unit) {
                 Button(onClick = { makeDlg = true }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.LocalBar, null); Spacer(Modifier.width(8.dp)); Text("Make this drink")
                 }
+                Spacer(Modifier.height(20.dp))
+                Text("Notes", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                OutlinedTextField(notes, { notes = it }, placeholder = { Text("Your tweaks, tasting notes...") },
+                    minLines = 2, modifier = Modifier.fillMaxWidth())
+                if (notes != r.notes) TextButton(onClick = { vm.upsert(r.copy(notes = notes)) }) { Text("Save notes") }
             }
         }
     }
@@ -388,8 +428,9 @@ fun RecipeDetail(vm: AppVM, r: Recipe, onBack: () -> Unit, onEdit: () -> Unit) {
         confirmButton = { TextButton(onClick = { confirm = false; vm.delete(r.id); onBack() }) { Text("Delete") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
     if (makeDlg) {
-        val plan = vm.plan(r)
-        AlertDialog(onDismissRequest = { makeDlg = false }, title = { Text("Make ${r.name}?") },
+        val plan = vm.plan(r, servings)
+        AlertDialog(onDismissRequest = { makeDlg = false },
+            title = { Text("Make " + (if (servings > 1) "$servings x " else "") + r.name + "?") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text("This takes these amounts out of your bar:")
@@ -405,8 +446,9 @@ fun RecipeDetail(vm: AppVM, r: Recipe, onBack: () -> Unit, onEdit: () -> Unit) {
                 }
             },
             confirmButton = { TextButton(onClick = {
-                vm.make(plan); makeDlg = false
-                Toast.makeText(ctx, "Bar levels updated. Enjoy!", Toast.LENGTH_SHORT).show() }) { Text("Make it") } },
+                val low = vm.make(r, plan); makeDlg = false
+                Toast.makeText(ctx, "Bar levels updated. Enjoy!" +
+                    (if (low.isNotEmpty()) "\nRunning low: ${low.joinToString(", ")}" else ""), Toast.LENGTH_LONG).show() }) { Text("Make it") } },
             dismissButton = { TextButton(onClick = { makeDlg = false }) { Text("Cancel") } })
     }
 }
@@ -492,6 +534,17 @@ fun BottlesView(vm: AppVM) {
     else SUGGEST.filter { it.first.contains(name, true) && !it.first.equals(name, true) }.take(5)
 
     Column(Modifier.fillMaxSize().padding(12.dp)) {
+        val low = vm.lowItems()
+        if (low.isNotEmpty()) Card(Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0x33FF8A65)),
+            border = BorderStroke(1.dp, Color(0xFFFF8A65))) {
+            Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Warning, null, tint = Color(0xFFFF8A65))
+                Spacer(Modifier.width(8.dp))
+                Text("Running low (${vm.lowPct}% or less): " + low.joinToString(", ") { "${it.name} (${it.ml} ml)" },
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(name, { name = it; ml = defaultSize(it).toString() }, label = { Text("Product") },
                 singleLine = true, modifier = Modifier.weight(1f))
@@ -592,9 +645,26 @@ fun BarTab(vm: AppVM) {
 @Composable
 fun ShoppingView(vm: AppVM) {
     val list = vm.shopping()
-    if (list.isEmpty()) {
+    val low = vm.lowItems()
+    if (list.isEmpty() && low.isEmpty()) {
         Centered("Nothing to suggest. You can already make everything, or your bar is empty.")
     } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp)) {
+        if (low.isNotEmpty()) {
+            item { Text("Restock", style = MaterialTheme.typography.titleMedium, color = Color(0xFFFF8A65),
+                modifier = Modifier.padding(bottom = 4.dp)) }
+            items(low, key = { "low-" + it.id }) { b ->
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    headlineContent = { Text(b.name, fontWeight = FontWeight.SemiBold) },
+                    supportingContent = { Text("${b.ml} ml left of ${b.size} ml", style = MaterialTheme.typography.bodySmall) },
+                    trailingContent = {
+                        TextButton(onClick = { vm.setBar(b.id, b.size, b.size) }) {
+                            Icon(Icons.Default.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text("Refilled")
+                        }
+                    })
+                HorizontalDivider(color = Color(0x22FFFFFF))
+            }
+        }
         item {
             Text("Buy these to unlock more cocktails. Tap + once you have one to add it to your bar.",
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp))
@@ -624,6 +694,76 @@ fun ShoppingView(vm: AppVM) {
                     }
                 })
             HorizontalDivider(color = Color(0x22FFFFFF))
+        }
+    }
+}
+
+@Composable
+fun SettingsDialog(vm: AppVM, onClose: () -> Unit) {
+    AlertDialog(onDismissRequest = onClose, title = { Text("Settings") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Low stock alert at ${vm.lowPct}% or less")
+                Slider(value = vm.lowPct.toFloat(), onValueChange = { vm.updateLow(Math.round(it / 5f) * 5) },
+                    valueRange = 5f..50f, steps = 8)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Count substitutes")
+                        Text("A recipe counts as makeable if something in your bar can replace a missing ingredient.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = vm.allowSubs, onCheckedChange = { vm.updateSubs(it) })
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Done") } })
+}
+
+@Composable
+fun OnlineScreen(vm: AppVM, onBack: () -> Unit) {
+    Scaffold(topBar = {
+        TopAppBar(
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = BarBg, titleContentColor = Color.White,
+                navigationIconContentColor = Color.White),
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back") } },
+            title = { Text("Find recipes online") })
+    }) { pad ->
+        LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = PaddingValues(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                Text("Searches TheCocktailDB for cocktails you can make with the bottles in your bar. " +
+                    "Ice, sugar, salt, mint and common fruit are assumed to be in your kitchen.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            item {
+                Button(onClick = { vm.searchOnline() }, enabled = !vm.onlineBusy, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.Search, null); Spacer(Modifier.width(8.dp))
+                    Text(if (vm.onlineBusy) "Searching..." else "Find recipes I can make")
+                }
+            }
+            if (vm.onlineBusy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (vm.onlineStatus.isNotBlank()) item { Text(vm.onlineStatus) }
+            if (vm.onlineResults.size > 1) item {
+                OutlinedButton(onClick = { vm.onlineResults.toList().forEach { vm.addOnline(it) } }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Add all ${vm.onlineResults.size} to my recipes")
+                }
+            }
+            items(vm.onlineResults.toList(), key = { it.id }) { o ->
+                Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(o.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(o.ingredients.joinToString(", ") { "${it.amount} ${it.name}".trim() },
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                        Spacer(Modifier.height(4.dp))
+                        Text(o.instructions, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Button(onClick = { vm.addOnline(o) }) {
+                                Icon(Icons.Default.Add, null); Spacer(Modifier.width(4.dp)); Text("Add to my recipes")
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
