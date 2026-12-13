@@ -1,8 +1,16 @@
 @file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 package com.example.cocktailcabinet
 
+import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,6 +19,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -21,6 +31,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -28,14 +43,48 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
-data class Tile(val key: String, val label: String, val count: Int, val editable: Boolean)
+val ICONS: Map<String, ImageVector> = linkedMapOf(
+    "bar" to Icons.Filled.LocalBar, "wine" to Icons.Filled.WineBar, "liquor" to Icons.Filled.Liquor,
+    "beer" to Icons.Filled.SportsBar, "coffee" to Icons.Filled.Coffee, "icecream" to Icons.Filled.Icecream,
+    "cake" to Icons.Filled.Cake, "party" to Icons.Filled.Celebration, "beach" to Icons.Filled.BeachAccess,
+    "fire" to Icons.Filled.Whatshot, "ice" to Icons.Filled.AcUnit, "heart" to Icons.Filled.Favorite,
+    "trophy" to Icons.Filled.EmojiEvents, "leaf" to Icons.Filled.Eco, "flower" to Icons.Filled.LocalFlorist,
+    "night" to Icons.Filled.Nightlife, "sun" to Icons.Filled.WbSunny, "bolt" to Icons.Filled.Bolt,
+    "drink" to Icons.Filled.LocalDrink, "spa" to Icons.Filled.Spa, "food" to Icons.Filled.Restaurant,
+    "star" to Icons.Filled.Star
+)
+fun iconFor(k: String): ImageVector = ICONS[k] ?: Icons.Filled.LocalBar
+
+val PALETTE = listOf(Color(0xFFFFB74D), Color(0xFF4DB6AC), Color(0xFFF06292), Color(0xFF9575CD),
+    Color(0xFF64B5F6), Color(0xFF81C784), Color(0xFFFF8A65), Color(0xFFFFD54F))
+fun catColor(n: String): Color = when (n) {
+    ALL -> Color(0xFF9575CD); CAN -> Color(0xFF81C784)
+    else -> PALETTE[Math.abs(n.hashCode()) % PALETTE.size]
+}
+val BarBg = Color(0xFF2B1B4D)
+
+data class Tile(val key: String, val label: String, val count: Int, val editable: Boolean, val icon: ImageVector, val color: Color)
+
+@Composable
+fun PhotoImage(vm: AppVM, name: String, modifier: Modifier, max: Int) {
+    val bmp = remember(name) { loadBmp(vm.photoFile(name), max) }
+    if (bmp != null) Image(bmp.asImageBitmap(), null, modifier, contentScale = ContentScale.Crop)
+}
 
 @Composable
 fun App(vm: AppVM) {
+    val ctx = LocalContext.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
     var editor by remember { mutableStateOf<Recipe?>(null) }
+    var menu by remember { mutableStateOf(false) }
+    var importUri by remember { mutableStateOf<Uri?>(null) }
+
+    val exportL = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) Toast.makeText(ctx, vm.export(uri), Toast.LENGTH_LONG).show()
+    }
+    val importL = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> importUri = uri }
 
     val open = vm.recipes.firstOrNull { it.id == openId }
 
@@ -50,19 +99,37 @@ fun App(vm: AppVM) {
         Scaffold(
             topBar = {
                 Column {
-                    TopAppBar(title = { Text("Cocktail Cabinet", fontWeight = FontWeight.Bold) })
-                    TabRow(selectedTabIndex = tab) {
+                    TopAppBar(
+                        title = { Text("Cocktail Cabinet", fontWeight = FontWeight.Bold) },
+                        navigationIcon = { Icon(Icons.Filled.LocalBar, null, tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 16.dp, end = 4.dp)) },
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = BarBg,
+                            titleContentColor = Color.White, actionIconContentColor = Color.White),
+                        actions = {
+                            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
+                            DropdownMenu(menu, { menu = false }) {
+                                DropdownMenuItem(text = { Text("Export backup") }, onClick = {
+                                    menu = false; exportL.launch("cocktail-cabinet-backup.json") })
+                                DropdownMenuItem(text = { Text("Import backup") }, onClick = {
+                                    menu = false; importL.launch(arrayOf("*/*")) })
+                            }
+                        })
+                    TabRow(selectedTabIndex = tab, containerColor = BarBg, contentColor = Color.White) {
                         listOf("Recipes", "My Bar", "Favourites").forEachIndexed { i, t ->
-                            Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
+                            Tab(selected = tab == i, onClick = { tab = i },
+                                selectedContentColor = MaterialTheme.colorScheme.primary,
+                                unselectedContentColor = Color(0xFFB9AED0), text = { Text(t) })
                         }
                     }
                 }
             },
             floatingActionButton = {
-                if (tab == 0) FloatingActionButton(onClick = {
-                    val cat = category?.takeIf { it != ALL && it != CAN } ?: ""
-                    editor = Recipe(vm.newId(), "", cat, listOf(Ing("", "")), "")
-                }) { Icon(Icons.Default.Add, "Add recipe") }
+                if (tab == 0) FloatingActionButton(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    onClick = {
+                        val cat = category?.takeIf { it != ALL && it != CAN } ?: ""
+                        editor = Recipe(vm.newId(), "", cat, listOf(Ing("", "")), "")
+                    }) { Icon(Icons.Default.Add, "Add recipe") }
             }
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
@@ -70,7 +137,7 @@ fun App(vm: AppVM) {
                     0 -> RecipesTab(vm, category, { category = it }, { openId = it })
                     1 -> BarTab(vm)
                     else -> {
-                        val favs = vm.recipes.filter { it.favourite }
+                        val favs = vm.recipes.filter { it.favourite }.sortedBy { it.name }
                         if (favs.isEmpty()) Centered("No favourites yet. Tap the star on a recipe.")
                         else RecipeList(vm, favs) { openId = it }
                     }
@@ -78,10 +145,18 @@ fun App(vm: AppVM) {
             }
         }
     }
+
+    importUri?.let { u ->
+        AlertDialog(onDismissRequest = { importUri = null }, title = { Text("Restore backup?") },
+            text = { Text("This replaces all current recipes, categories and bar contents.") },
+            confirmButton = { TextButton(onClick = {
+                Toast.makeText(ctx, vm.import(u), Toast.LENGTH_LONG).show(); importUri = null }) { Text("Restore") } },
+            dismissButton = { TextButton(onClick = { importUri = null }) { Text("Cancel") } })
+    }
 }
 
 @Composable
-fun Centered(text: String) = Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+fun Centered(text: String) = Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
     Text(text, textAlign = TextAlign.Center)
 }
 
@@ -89,77 +164,117 @@ fun Centered(text: String) = Box(Modifier.fillMaxSize().padding(24.dp), contentA
 fun RecipesTab(vm: AppVM, category: String?, setCategory: (String?) -> Unit, open: (String) -> Unit) {
     var dialogFor by remember { mutableStateOf<String?>(null) }
     var creating by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
 
-    if (category == null) {
-        val tiles = buildList {
-            add(Tile(ALL, ALL, vm.recipes.size, false))
-            add(Tile(CAN, CAN, vm.recipes.count { vm.missing(it).isEmpty() }, false))
-            vm.categories.forEach { c -> add(Tile(c, c, vm.recipes.count { it.category == c }, true)) }
-        }
-        LazyVerticalGrid(
-            GridCells.Fixed(2), contentPadding = PaddingValues(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            gridItems(tiles) { t ->
-                Card(
-                    Modifier.fillMaxWidth().height(100.dp).combinedClickable(
-                        onClick = { setCategory(t.key) },
-                        onLongClick = { if (t.editable) dialogFor = t.key }),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (t.key == CAN) MaterialTheme.colorScheme.secondaryContainer
-                        else MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(t.label, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                        Text("${t.count} recipes", style = MaterialTheme.typography.bodySmall)
+    Column(Modifier.fillMaxSize()) {
+        OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Search recipes or ingredients") },
+            leadingIcon = { Icon(Icons.Default.Search, null) },
+            trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "Clear") } },
+            shape = RoundedCornerShape(28.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
+
+        if (query.isNotBlank()) {
+            val q = query.trim().lowercase()
+            val res = vm.recipes.filter { r -> r.name.lowercase().contains(q) || r.ingredients.any { it.name.lowercase().contains(q) } }
+                .sortedBy { it.name }
+            if (res.isEmpty()) Centered("No matches.") else RecipeList(vm, res, open)
+        } else if (category == null) {
+            val tiles = buildList {
+                add(Tile(ALL, ALL, vm.recipes.size, false, Icons.Filled.Apps, catColor(ALL)))
+                add(Tile(CAN, CAN, vm.recipes.count { vm.missing(it).isEmpty() }, false, Icons.Filled.CheckCircle, catColor(CAN)))
+                vm.categories.forEach { c ->
+                    add(Tile(c.name, c.name, vm.recipes.count { it.category == c.name }, true, iconFor(c.icon), catColor(c.name)))
+                }
+            }
+            LazyVerticalGrid(
+                GridCells.Fixed(2), contentPadding = PaddingValues(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                gridItems(tiles) { t ->
+                    Card(
+                        Modifier.fillMaxWidth().height(108.dp).combinedClickable(
+                            onClick = { setCategory(t.key) },
+                            onLongClick = { if (t.editable) dialogFor = t.key }),
+                        colors = CardDefaults.cardColors(containerColor = t.color.copy(alpha = 0.16f)),
+                        border = BorderStroke(1.dp, t.color.copy(alpha = 0.55f))
+                    ) {
+                        Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(t.icon, null, tint = t.color, modifier = Modifier.size(32.dp))
+                            Spacer(Modifier.height(4.dp))
+                            Text(t.label, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                            Text("${t.count} recipes", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                item {
+                    Card(Modifier.fillMaxWidth().height(108.dp).combinedClickable(onClick = { creating = true }),
+                        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
+                        border = BorderStroke(1.dp, Color(0xFF6D6485))) {
+                        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Default.Add, null); Text("New category")
+                        }
                     }
                 }
             }
-            item {
-                Card(Modifier.fillMaxWidth().height(100.dp).combinedClickable(onClick = { creating = true })) {
-                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Default.Add, null); Text("New category")
-                    }
-                }
+        } else {
+            val list = when (category) {
+                ALL -> vm.recipes.toList()
+                CAN -> vm.recipes.filter { vm.missing(it).isEmpty() }
+                else -> vm.recipes.filter { it.category == category }
             }
-        }
-    } else {
-        val list = when (category) {
-            ALL -> vm.recipes.toList()
-            CAN -> vm.recipes.filter { vm.missing(it).isEmpty() }
-            else -> vm.recipes.filter { it.category == category }
-        }
-        Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { setCategory(null) }) { Icon(Icons.Default.ArrowBack, "Back") }
-                Text(category, style = MaterialTheme.typography.titleLarge)
+                Text(category, style = MaterialTheme.typography.titleLarge, color = catColor(category))
             }
             if (list.isEmpty()) Centered("Nothing here yet.") else RecipeList(vm, list.sortedBy { it.name }, open)
         }
     }
 
-    if (creating) NameDialog("New category", "", null, { creating = false }) { vm.addCategory(it); creating = false }
+    if (creating) CategoryDialog("New category", "", "bar", null, { creating = false }) { n, ic ->
+        vm.addCategory(n, ic); creating = false }
     dialogFor?.let { c ->
         var confirm by remember { mutableStateOf(false) }
-        if (confirm) {
+        val cat = vm.categories.firstOrNull { it.name == c }
+        if (cat == null) dialogFor = null
+        else if (confirm) {
             AlertDialog(onDismissRequest = { dialogFor = null }, title = { Text("Delete \"$c\"?") },
                 text = { Text("Recipes in it stay in All but lose this category.") },
                 confirmButton = { TextButton(onClick = { vm.deleteCategory(c); dialogFor = null }) { Text("Delete") } },
                 dismissButton = { TextButton(onClick = { dialogFor = null }) { Text("Cancel") } })
         } else {
-            NameDialog("Edit category", c, { confirm = true }, { dialogFor = null }) { vm.renameCategory(c, it); dialogFor = null }
+            CategoryDialog("Edit category", cat.name, cat.icon, { confirm = true }, { dialogFor = null }) { n, ic ->
+                vm.updateCategory(c, n, ic); dialogFor = null }
         }
     }
 }
 
 @Composable
-fun NameDialog(title: String, initial: String, onDelete: (() -> Unit)?, onCancel: () -> Unit, onSave: (String) -> Unit) {
-    var t by remember { mutableStateOf(initial) }
+fun CategoryDialog(title: String, initialName: String, initialIcon: String, onDelete: (() -> Unit)?,
+                   onCancel: () -> Unit, onSave: (String, String) -> Unit) {
+    var t by remember { mutableStateOf(initialName) }
+    var icon by remember { mutableStateOf(initialIcon) }
     AlertDialog(onDismissRequest = onCancel, title = { Text(title) },
-        text = { OutlinedTextField(t, { t = it }, singleLine = true, label = { Text("Name") }) },
-        confirmButton = { TextButton(onClick = { onSave(t) }) { Text("Save") } },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(t, { t = it }, singleLine = true, label = { Text("Name") })
+                Spacer(Modifier.height(12.dp))
+                Text("Icon", style = MaterialTheme.typography.labelLarge)
+                ICONS.entries.chunked(5).forEach { row ->
+                    Row {
+                        row.forEach { (k, v) ->
+                            IconButton(onClick = { icon = k },
+                                modifier = Modifier.background(
+                                    if (icon == k) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else Color.Transparent, CircleShape)) {
+                                Icon(v, k, tint = if (icon == k) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = t.isNotBlank(), onClick = { onSave(t, icon) }) { Text("Save") } },
         dismissButton = {
             Row {
                 if (onDelete != null) TextButton(onClick = onDelete) { Text("Delete") }
@@ -173,10 +288,19 @@ fun RecipeList(vm: AppVM, list: List<Recipe>, open: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
         items(list, key = { it.id }) { r ->
             val miss = vm.missing(r).size
+            val cat = vm.categories.firstOrNull { it.name == r.category }
+            val col = catColor(r.category)
             ListItem(
                 modifier = Modifier.combinedClickable(onClick = { open(r.id) }),
-                headlineContent = { Text(r.name) },
-                supportingContent = { Text(if (r.category.isBlank()) "Uncategorised" else r.category) },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                leadingContent = {
+                    Box(Modifier.size(48.dp).clip(CircleShape).background(col.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
+                        if (r.photo.isNotBlank()) PhotoImage(vm, r.photo, Modifier.fillMaxSize(), 160)
+                        else Icon(iconFor(cat?.icon ?: "bar"), null, tint = col)
+                    }
+                },
+                headlineContent = { Text(r.name, fontWeight = FontWeight.SemiBold) },
+                supportingContent = { Text(if (r.category.isBlank()) "Uncategorised" else r.category, color = col) },
                 trailingContent = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (miss > 0) {
@@ -189,16 +313,20 @@ fun RecipeList(vm: AppVM, list: List<Recipe>, open: (String) -> Unit) {
                         }
                     }
                 })
-            HorizontalDivider()
+            HorizontalDivider(color = Color(0x22FFFFFF))
         }
     }
 }
 
 @Composable
 fun RecipeDetail(vm: AppVM, r: Recipe, onBack: () -> Unit, onEdit: () -> Unit) {
+    val ctx = LocalContext.current
     var confirm by remember { mutableStateOf(false) }
+    var makeDlg by remember { mutableStateOf(false) }
     Scaffold(topBar = {
         TopAppBar(
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = BarBg, titleContentColor = Color.White,
+                navigationIconContentColor = Color.White, actionIconContentColor = Color.White),
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back") } },
             title = { Text(r.name, maxLines = 1) },
             actions = {
@@ -210,37 +338,67 @@ fun RecipeDetail(vm: AppVM, r: Recipe, onBack: () -> Unit, onEdit: () -> Unit) {
                 }
             })
     }) { pad ->
-        Column(Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState())) {
-            Text(if (r.category.isBlank()) "Uncategorised" else r.category, style = MaterialTheme.typography.labelLarge)
-            Spacer(Modifier.height(12.dp))
-            Text("Ingredients", style = MaterialTheme.typography.titleMedium)
-            r.ingredients.forEach { ing ->
-                val missing = vm.missing(r).any { it === ing }
-                Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
-                    Icon(if (missing) Icons.Default.Close else Icons.Default.Check, null,
-                        tint = if (missing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary)
-                    Spacer(Modifier.width(8.dp))
-                    Column {
-                        Text("${ing.amount} ${ing.name}".trim())
-                        if (missing) {
-                            val alts = vm.alternatives(ing.name)
-                            Text(
-                                if (alts.isEmpty()) "Missing" else "Missing. You could use: ${alts.joinToString(", ")}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (alts.isEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary)
+        Column(Modifier.padding(pad).verticalScroll(rememberScrollState())) {
+            if (r.photo.isNotBlank()) PhotoImage(vm, r.photo, Modifier.fillMaxWidth().height(220.dp), 1000)
+            Column(Modifier.padding(16.dp)) {
+                Text(if (r.category.isBlank()) "Uncategorised" else r.category, style = MaterialTheme.typography.labelLarge,
+                    color = catColor(r.category))
+                Spacer(Modifier.height(12.dp))
+                Text("Ingredients", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                val miss = vm.missing(r)
+                r.ingredients.forEach { ing ->
+                    val missing = miss.any { it === ing }
+                    Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
+                        Icon(if (missing) Icons.Default.Close else Icons.Default.Check, null,
+                            tint = if (missing) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary)
+                        Spacer(Modifier.width(8.dp))
+                        Column {
+                            Text("${ing.amount} ${ing.name}".trim())
+                            if (missing) {
+                                val alts = vm.alternatives(ing.name)
+                                Text(if (alts.isEmpty()) "Missing" else "Missing. You could use: ${alts.joinToString(", ")}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (alts.isEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary)
+                            }
                         }
                     }
                 }
+                Spacer(Modifier.height(16.dp))
+                Text("Method", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                Text(r.method)
+                Spacer(Modifier.height(20.dp))
+                Button(onClick = { makeDlg = true }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.LocalBar, null); Spacer(Modifier.width(8.dp)); Text("Make this drink")
+                }
             }
-            Spacer(Modifier.height(16.dp))
-            Text("Method", style = MaterialTheme.typography.titleMedium)
-            Text(r.method)
         }
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("Delete recipe?") },
         text = { Text("Are you sure you want to delete \"${r.name}\"?") },
         confirmButton = { TextButton(onClick = { confirm = false; vm.delete(r.id); onBack() }) { Text("Delete") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
+    if (makeDlg) {
+        val plan = vm.plan(r)
+        AlertDialog(onDismissRequest = { makeDlg = false }, title = { Text("Make ${r.name}?") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("This takes these amounts out of your bar:")
+                    Spacer(Modifier.height(8.dp))
+                    if (plan.isEmpty()) Text("Nothing measurable to deduct.")
+                    plan.forEach { u ->
+                        val it = u.item
+                        val line = if (it == null) "${u.ing.name}: not in your bar, skipped"
+                        else "${it.name}: -${minOf(u.ml, it.ml)} ml (${it.ml} to ${maxOf(0, it.ml - u.ml)} ml)" +
+                            (if (u.viaAlt) ", used instead of ${u.ing.name}" else "")
+                        Text(line, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 2.dp))
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = {
+                vm.make(plan); makeDlg = false
+                Toast.makeText(ctx, "Bar levels updated. Enjoy!", Toast.LENGTH_SHORT).show() }) { Text("Make it") } },
+            dismissButton = { TextButton(onClick = { makeDlg = false }) { Text("Cancel") } })
+    }
 }
 
 @Composable
@@ -248,25 +406,40 @@ fun RecipeEditor(vm: AppVM, start: Recipe, onDone: () -> Unit, onCancel: () -> U
     var name by remember { mutableStateOf(start.name) }
     var cat by remember { mutableStateOf(start.category) }
     var method by remember { mutableStateOf(start.method) }
+    var photo by remember { mutableStateOf(start.photo) }
     val names = remember { mutableStateListOf<String>().apply { addAll(start.ingredients.map { it.name }) } }
     val amts = remember { mutableStateListOf<String>().apply { addAll(start.ingredients.map { it.amount }) } }
     var menu by remember { mutableStateOf(false) }
     val isNew = vm.recipes.none { it.id == start.id }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) vm.savePhoto(uri)?.let { photo = it }
+    }
 
     Scaffold(topBar = {
         TopAppBar(
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = BarBg, titleContentColor = Color.White,
+                navigationIconContentColor = Color.White, actionIconContentColor = MaterialTheme.colorScheme.primary),
             navigationIcon = { IconButton(onClick = onCancel) { Icon(Icons.Default.Close, "Cancel") } },
             title = { Text(if (isNew) "New recipe" else "Edit recipe") },
             actions = {
                 TextButton(enabled = name.isNotBlank(), onClick = {
                     val ings = names.indices.filter { names[it].isNotBlank() }.map { Ing(names[it].trim(), amts[it].trim()) }
-                    vm.upsert(start.copy(name = name.trim(), category = cat, ingredients = ings, method = method.trim()))
+                    vm.upsert(start.copy(name = name.trim(), category = cat, ingredients = ings,
+                        method = method.trim(), photo = photo))
                     onDone()
                 }) { Text("Save") }
             })
     }) { pad ->
         Column(Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (photo.isNotBlank()) PhotoImage(vm, photo, Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(12.dp)), 800)
+            Row {
+                OutlinedButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                    Icon(Icons.Default.AddPhotoAlternate, null); Spacer(Modifier.width(8.dp))
+                    Text(if (photo.isBlank()) "Add photo" else "Change photo")
+                }
+                if (photo.isNotBlank()) TextButton(onClick = { photo = "" }) { Text("Remove photo") }
+            }
             OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Box {
                 OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth()) {
@@ -274,10 +447,14 @@ fun RecipeEditor(vm: AppVM, start: Recipe, onDone: () -> Unit, onCancel: () -> U
                 }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem(text = { Text("None") }, onClick = { cat = ""; menu = false })
-                    vm.categories.forEach { c -> DropdownMenuItem(text = { Text(c) }, onClick = { cat = c; menu = false }) }
+                    vm.categories.forEach { c ->
+                        DropdownMenuItem(text = { Text(c.name) },
+                            leadingIcon = { Icon(iconFor(c.icon), null, tint = catColor(c.name)) },
+                            onClick = { cat = c.name; menu = false })
+                    }
                 }
             }
-            Text("Ingredients", style = MaterialTheme.typography.titleMedium)
+            Text("Ingredients", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             names.indices.forEach { i ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(amts[i], { amts[i] = it }, label = { Text("Amount") }, singleLine = true,
@@ -323,7 +500,7 @@ fun BarTab(vm: AppVM) {
                         }.start()
                     }
                     .addOnFailureListener { status = "Scan failed: ${it.message}" }
-            }) { Icon(Icons.Default.QrCodeScanner, "Scan barcode") }
+            }) { Icon(Icons.Default.QrCodeScanner, "Scan barcode", tint = MaterialTheme.colorScheme.primary) }
         }
         sugg.forEach { s ->
             Text("${s.first}  (${s.second} ml)", modifier = Modifier.fillMaxWidth()
@@ -342,26 +519,47 @@ fun BarTab(vm: AppVM) {
         if (vm.bar.isEmpty()) Centered("Your bar is empty. Add what you have above.")
         LazyColumn {
             items(vm.bar, key = { it.id }) { b ->
-                ListItem(headlineContent = { Text(b.name) },
+                val full = if (b.size > 0) b.size else maxOf(b.ml, 1)
+                val frac = (b.ml.toFloat() / full).coerceIn(0f, 1f)
+                val col = when { b.ml == 0 -> MaterialTheme.colorScheme.error
+                    frac < 0.2f -> Color(0xFFFF8A65); else -> MaterialTheme.colorScheme.secondary }
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    headlineContent = { Text(b.name, fontWeight = FontWeight.SemiBold) },
+                    supportingContent = {
+                        LinearProgressIndicator(progress = { frac }, color = col, trackColor = Color(0x33FFFFFF),
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(6.dp).clip(CircleShape))
+                    },
                     trailingContent = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            AssistChip(onClick = { editId = b.id }, label = { Text("${b.ml} ml") },
+                            AssistChip(onClick = { editId = b.id }, label = { Text("${b.ml} / $full ml") },
                                 leadingIcon = { Icon(Icons.Default.Edit, null, Modifier.size(16.dp)) })
                             IconButton(onClick = { vm.removeBar(b.id) }) { Icon(Icons.Default.Delete, "Remove") }
                         }
                     })
-                HorizontalDivider()
+                HorizontalDivider(color = Color(0x22FFFFFF))
             }
         }
     }
     editId?.let { id ->
         val item = vm.bar.firstOrNull { it.id == id }
         if (item == null) editId = null else {
-            var t by remember { mutableStateOf(item.ml.toString()) }
+            val full0 = if (item.size > 0) item.size else maxOf(item.ml, 1)
+            var left by remember { mutableStateOf(item.ml.toString()) }
+            var size by remember { mutableStateOf(full0.toString()) }
             AlertDialog(onDismissRequest = { editId = null }, title = { Text(item.name) },
-                text = { OutlinedTextField(t, { t = it.filter(Char::isDigit) }, label = { Text("Amount (ml)") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)) },
-                confirmButton = { TextButton(onClick = { vm.setMl(id, t.toIntOrNull() ?: item.ml); editId = null }) { Text("Save") } },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(left, { left = it.filter(Char::isDigit) }, label = { Text("Amount left (ml)") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                        OutlinedTextField(size, { size = it.filter(Char::isDigit) }, label = { Text("Bottle size (ml)") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                        TextButton(onClick = { left = size }) { Text("Set to full bottle") }
+                    }
+                },
+                confirmButton = { TextButton(onClick = {
+                    val s = size.toIntOrNull() ?: full0
+                    vm.setBar(id, (left.toIntOrNull() ?: item.ml).coerceAtLeast(0), s); editId = null }) { Text("Save") } },
                 dismissButton = { TextButton(onClick = { editId = null }) { Text("Cancel") } })
         }
     }
