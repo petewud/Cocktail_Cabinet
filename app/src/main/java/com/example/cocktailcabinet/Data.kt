@@ -26,6 +26,7 @@ data class Recipe(val id: String, val name: String, val category: String,
 data class BarItem(val id: String, val name: String, val ml: Int, val size: Int = 0)
 data class Saved(val recipes: List<Recipe>, val categories: List<Category>, val bar: List<BarItem>)
 data class Backup(val saved: Saved, val photos: Map<String, String>)
+data class Shop(val name: String, val unlocks: List<String>, val total: Int)
 data class Use(val ing: Ing, val item: BarItem?, val ml: Int, val viaAlt: Boolean)
 
 const val ALL = "All"
@@ -47,7 +48,7 @@ val SUGGEST: List<Pair<String, Int>> = listOf(
     "Dry Cider" to 500, "Guinness" to 440, "Tonic Water" to 1000, "Soda Water" to 1000, "Ginger Beer" to 500,
     "Ginger Ale" to 1000, "Cola" to 1000, "Lemonade" to 1000, "Lime Juice" to 250, "Lemon Juice" to 250,
     "Orange Juice" to 1000, "Cranberry Juice" to 1000, "Pineapple Juice" to 1000, "Grapefruit Juice" to 1000,
-    "Apple Juice" to 1000, "Tomato Juice" to 1000, "Passion Fruit Puree" to 500, "Peach Puree" to 500,
+    "Apple Juice" to 1000, "Tomato Juice" to 1000, "Passion Fruit Puree" to 500, "Peach Puree" to 500, "Strawberry Puree" to 500, "Mango Puree" to 500, "Apple Liqueur" to 700, "Benedictine" to 700,
     "Coconut Cream" to 400, "Double Cream" to 300, "Single Cream" to 300, "Milk" to 1000, "Hot Chocolate" to 500,
     "Worcestershire Sauce" to 150, "Tabasco" to 60, "Espresso" to 250, "Egg White" to 100, "Black Tea" to 500
 ).sortedBy { it.first }
@@ -271,11 +272,84 @@ private fun seed(): Saved {
         r("Arnold Palmer", "Mocktails", "Black tea=100 ml|Lemonade=100 ml|Ice=cubes", "Combine over ice and garnish with lemon."),
         r("Cinderella", "Mocktails", "Orange juice=50 ml|Pineapple juice=50 ml|Lemon juice=25 ml|Grenadine=10 ml|Ginger ale=top|Ice=cubes", "Shake the juices with ice, strain over ice and top with ginger ale."),
         r("Lime and Soda", "Mocktails", "Lime juice=25 ml|Sugar syrup=10 ml|Soda water=top|Ice=cubes", "Build over ice and stir."),
-        r("Ginger Lime Fizz", "Mocktails", "Ginger beer=120 ml|Lime juice=20 ml|Sugar syrup=10 ml|Ice=cubes", "Build over ice and garnish with lime.")
+        r("Ginger Lime Fizz", "Mocktails", "Ginger beer=120 ml|Lime juice=20 ml|Sugar syrup=10 ml|Ice=cubes", "Build over ice and garnish with lime."),
+        // Classics (more)
+        r("Bobby Burns", "Classics", "Scotch whisky=50 ml|Sweet vermouth=25 ml|Drambuie=5 ml|Lemon peel=garnish", "Stir with ice and strain into a chilled coupe."),
+        r("Bronx", "Classics", "Gin=40 ml|Dry vermouth=10 ml|Sweet vermouth=10 ml|Orange juice=30 ml|Ice=cubes", "Shake with ice and strain into a chilled coupe."),
+        r("Martinez", "Classics", "Gin=50 ml|Sweet vermouth=25 ml|Maraschino liqueur=10 ml|Orange bitters=2 dashes|Orange peel=garnish", "Stir with ice and strain into a chilled coupe."),
+        r("Blood and Sand", "Classics", "Scotch whisky=25 ml|Cherry brandy=25 ml|Sweet vermouth=25 ml|Orange juice=25 ml|Ice=cubes", "Shake with ice and strain into a chilled coupe."),
+        r("Dirty Martini", "Classics", "Vodka=60 ml|Dry vermouth=10 ml|Olive brine=10 ml|Olive=garnish|Ice=cubes", "Shake or stir with ice, strain into a chilled glass and garnish with olives."),
+        r("Appletini", "Classics", "Vodka=40 ml|Apple liqueur=20 ml|Apple juice=30 ml|Lemon juice=10 ml|Ice=cubes", "Shake with ice and strain into a chilled martini glass."),
+        r("Corpse Reviver No 2", "Classics", "Gin=25 ml|Cointreau=25 ml|Dry vermouth=25 ml|Lemon juice=25 ml|Absinthe=rinse|Ice=cubes", "Rinse a chilled coupe with absinthe. Shake the rest with ice and strain in."),
+        r("Between the Sheets", "Classics", "White rum=25 ml|Cognac=25 ml|Triple sec=25 ml|Lemon juice=20 ml|Ice=cubes", "Shake with ice and strain into a chilled coupe."),
+        // Sours (more)
+        r("Tommys Margarita", "Sours", "Tequila=50 ml|Lime juice=25 ml|Sugar syrup=12 ml|Ice=cubes", "Shake with ice and strain over fresh ice."),
+        r("Strawberry Daiquiri", "Sours", "White rum=50 ml|Lime juice=25 ml|Strawberry puree=50 ml|Sugar syrup=10 ml|Ice=cubes", "Shake with ice and strain into a chilled coupe, or blend with ice for a frozen version."),
+        r("Jack Rose", "Sours", "Brandy=50 ml|Lemon juice=25 ml|Grenadine=15 ml|Ice=cubes", "Shake with ice and strain into a chilled coupe."),
+        r("Ward Eight", "Sours", "Rye whiskey=50 ml|Lemon juice=20 ml|Orange juice=20 ml|Grenadine=10 ml|Ice=cubes", "Shake with ice and strain over fresh ice."),
+        r("New York Sour", "Sours", "Rye whiskey=50 ml|Lemon juice=25 ml|Sugar syrup=15 ml|Red wine=15 ml|Ice=cubes", "Shake the first three with ice, strain over ice and float red wine on top."),
+        r("Gold Rush", "Sours", "Bourbon=60 ml|Lemon juice=22 ml|Honey syrup=22 ml|Ice=cubes", "Shake with ice and strain over a large cube."),
+        r("Naked and Famous", "Sours", "Mezcal=22 ml|Aperol=22 ml|Green chartreuse=22 ml|Lime juice=22 ml|Ice=cubes", "Shake with ice and strain into a chilled coupe."),
+        r("Oaxaca Old Fashioned", "Sours", "Tequila=45 ml|Mezcal=5 ml|Sugar syrup=1 tsp|Angostura bitters=2 dashes|Ice=cubes", "Stir with ice and strain over a large cube."),
+        r("Midori Sour", "Sours", "Midori=40 ml|Lemon juice=20 ml|Sugar syrup=10 ml|Ice=cubes", "Shake with ice and strain over fresh ice."),
+        r("Porn Star Martini", "Sours", "Vodka=50 ml|Passion fruit puree=30 ml|Sugar syrup=15 ml|Lime juice=15 ml|Prosecco=60 ml|Ice=cubes", "Shake the first four with ice and double strain into a coupe. Serve with a shot of Prosecco on the side."),
+        // Long drinks (more)
+        r("Elderflower Collins", "Long Drinks", "Gin=40 ml|Elderflower liqueur=20 ml|Lemon juice=20 ml|Soda water=top|Ice=cubes", "Shake the first three with ice, strain over ice and top with soda."),
+        r("Gin Buck", "Long Drinks", "Gin=50 ml|Ginger beer=100 ml|Lemon juice=15 ml|Ice=cubes", "Build over ice and stir gently."),
+        r("Kentucky Mule", "Long Drinks", "Bourbon=50 ml|Ginger beer=120 ml|Lime juice=15 ml|Ice=cubes", "Build over ice in a mug and stir gently."),
+        r("Ranch Water", "Long Drinks", "Tequila=50 ml|Lime juice=25 ml|Soda water=top|Ice=cubes", "Build over ice in a tall glass and stir."),
+        r("Woo Woo", "Long Drinks", "Vodka=40 ml|Peach schnapps=20 ml|Cranberry juice=60 ml|Ice=cubes", "Build over ice and stir."),
+        r("Bay Breeze", "Long Drinks", "Vodka=40 ml|Cranberry juice=90 ml|Pineapple juice=30 ml|Ice=cubes", "Build over ice and stir."),
+        r("Gin and It", "Long Drinks", "Gin=50 ml|Sweet vermouth=50 ml", "Stir together in a glass, with or without ice."),
+        r("Gin and Lemonade", "Long Drinks", "Gin=50 ml|Lemonade=150 ml|Ice=cubes|Lemon slice=garnish", "Build over ice and garnish with lemon."),
+        r("Whisky and Ginger", "Long Drinks", "Scotch whisky=50 ml|Ginger ale=top|Ice=cubes", "Build over ice and top with ginger ale."),
+        r("Vodka Lime and Soda", "Long Drinks", "Vodka=50 ml|Lime juice=20 ml|Soda water=top|Ice=cubes", "Build over ice and stir."),
+        r("Tequila and Tonic", "Long Drinks", "Tequila=50 ml|Tonic water=150 ml|Lime juice=10 ml|Ice=cubes", "Build over ice and garnish with lime."),
+        r("Rum and Ginger", "Long Drinks", "Dark rum=50 ml|Ginger ale=top|Lime juice=10 ml|Ice=cubes", "Build over ice and stir."),
+        // Tropical (more)
+        r("Bahama Mama", "Tropical", "Dark rum=20 ml|Coconut rum=20 ml|Orange juice=60 ml|Pineapple juice=60 ml|Grenadine=10 ml|Ice=cubes", "Shake with ice and strain over fresh ice."),
+        r("Miami Vice", "Tropical", "White rum=30 ml|Strawberry puree=60 ml|Coconut cream=30 ml|Pineapple juice=60 ml|Ice=crushed", "Blend the strawberry layer and the colada layer separately, then pour side by side."),
+        r("Fuzzy Navel", "Tropical", "Peach schnapps=40 ml|Orange juice=100 ml|Ice=cubes", "Build over ice and stir."),
+        r("Mango Daiquiri", "Tropical", "White rum=50 ml|Lime juice=25 ml|Mango puree=50 ml|Sugar syrup=10 ml|Ice=cubes", "Blend with ice until smooth."),
+        r("Melon Ball", "Tropical", "Vodka=30 ml|Midori=30 ml|Orange juice=90 ml|Ice=cubes", "Build over ice and stir."),
+        // Creamy (more)
+        r("Gin Alexander", "Creamy", "Gin=30 ml|Creme de cacao=30 ml|Double cream=30 ml|Ice=cubes", "Shake with ice and strain into a chilled coupe."),
+        r("Chocolate Martini", "Creamy", "Vodka=40 ml|Creme de cacao=30 ml|Double cream=20 ml|Ice=cubes", "Shake with ice and strain into a chilled martini glass."),
+        r("Dirty Banana", "Creamy", "Dark rum=30 ml|Coffee liqueur=30 ml|Milk=60 ml|Banana=1|Ice=cubes", "Blend with ice until smooth."),
+        // Sparkling (more)
+        r("Pimms Royale", "Sparkling", "Pimms No.1=25 ml|Prosecco=100 ml|Cucumber=garnish", "Pour Pimm's into a flute and top with Prosecco."),
+        r("Elderflower Fizz", "Sparkling", "Prosecco=100 ml|Elderflower liqueur=25 ml|Mint leaves=2", "Pour liqueur into a flute and top with Prosecco."),
+        r("Chambord Royale", "Sparkling", "Prosecco=120 ml|Chambord=15 ml|Raspberries=2", "Pour Chambord into a flute and top with Prosecco."),
+        r("Death in the Afternoon", "Sparkling", "Absinthe=30 ml|Champagne=100 ml", "Pour absinthe into a flute and top slowly with champagne."),
+        r("Sgroppino", "Sparkling", "Prosecco=60 ml|Vodka=20 ml|Lemon sorbet=1 scoop", "Whisk the sorbet and vodka until creamy, then stir in Prosecco."),
+        r("Campari Spritz", "Sparkling", "Prosecco=90 ml|Campari=60 ml|Soda water=30 ml|Ice=cubes|Orange slice=garnish", "Build over ice in a wine glass and stir gently."),
+        // Shots (more)
+        r("Melon Ball Shot", "Shots", "Vodka=20 ml|Midori=20 ml|Pineapple juice=20 ml|Ice=cubes", "Shake with ice and strain into a shot glass."),
+        r("Irish Car Bomb", "Shots", "Guinness=150 ml|Baileys Irish Cream=15 ml|Irish whiskey=15 ml", "Layer the Baileys and whiskey in a shot glass, drop it into the stout and drink quickly."),
+        r("Green Tea Shot", "Shots", "Irish whiskey=20 ml|Peach schnapps=20 ml|Lemon juice=20 ml|Soda water=splash|Ice=cubes", "Shake the first three with ice, strain into shot glasses and add a splash of soda."),
+        r("Pickleback", "Shots", "Irish whiskey=35 ml|Pickle brine=35 ml", "Take the whiskey shot, then chase it with the pickle brine."),
+        // Hot drinks (more)
+        r("Baileys Coffee", "Hot Drinks", "Baileys Irish Cream=40 ml|Hot coffee=120 ml|Double cream=float", "Pour Baileys into hot coffee and top with cream."),
+        r("Spiced Apple Rum", "Hot Drinks", "Spiced rum=40 ml|Apple juice=150 ml|Cinnamon stick=1|Honey syrup=10 ml", "Warm the juice with the cinnamon, add rum and honey, and serve hot."),
+        r("Amaretto Coffee", "Hot Drinks", "Amaretto=40 ml|Hot coffee=120 ml|Double cream=float", "Pour amaretto into hot coffee and top with cream."),
+        // Mocktails (more)
+        r("Roy Rogers", "Mocktails", "Cola=150 ml|Grenadine=15 ml|Cherry=garnish|Ice=cubes", "Build over ice and garnish with a cherry."),
+        r("Safe Sex on the Beach", "Mocktails", "Orange juice=60 ml|Cranberry juice=60 ml|Pineapple juice=60 ml|Peach puree=20 ml|Ice=cubes", "Shake with ice and strain over fresh ice."),
+        r("Cranberry Spritz", "Mocktails", "Cranberry juice=60 ml|Lime juice=15 ml|Soda water=top|Ice=cubes", "Build over ice and stir gently."),
+        r("Pineapple Ginger Cooler", "Mocktails", "Pineapple juice=100 ml|Ginger beer=100 ml|Lime juice=10 ml|Ice=cubes", "Build over ice and stir."),
+        r("Lemon Lime and Bitters", "Mocktails", "Lemonade=top|Lime juice=20 ml|Angostura bitters=3 dashes|Ice=cubes", "Build over ice and stir gently."),
+        // Festive
+        r("Eggnog", "Festive", "Brandy=40 ml|Dark rum=20 ml|Milk=100 ml|Double cream=50 ml|Sugar syrup=20 ml|Egg=1", "Shake everything hard with ice, strain into a glass and grate nutmeg on top."),
+        r("Poinsettia", "Festive", "Prosecco=100 ml|Cranberry juice=50 ml|Triple sec=15 ml", "Pour juice and triple sec into a flute and top with Prosecco."),
+        r("Cranberry Mimosa", "Festive", "Prosecco=75 ml|Cranberry juice=75 ml|Cranberries=garnish", "Pour juice into a flute and top with Prosecco."),
+        r("Christmas Mule", "Festive", "Vodka=50 ml|Cranberry juice=40 ml|Ginger beer=100 ml|Lime juice=10 ml|Ice=cubes", "Build over ice in a mug and garnish with cranberries and rosemary."),
+        r("Sloe Gin Royale", "Festive", "Sloe gin=25 ml|Prosecco=100 ml", "Pour sloe gin into a flute and top with Prosecco."),
+        r("Christmas Punch", "Festive", "Dark rum=40 ml|Cranberry juice=100 ml|Orange juice=50 ml|Ginger ale=top|Ice=cubes", "Build over ice and garnish with orange and cranberries."),
+        r("Brandy Milk Punch", "Festive", "Brandy=50 ml|Milk=120 ml|Sugar syrup=15 ml|Ice=cubes", "Shake with ice, strain into a glass and grate nutmeg on top.")
     )
     val cats = listOf(Category("Classics", "bar"), Category("Sours", "sun"), Category("Long Drinks", "drink"),
         Category("Tropical", "beach"), Category("Creamy", "icecream"), Category("Sparkling", "party"),
-        Category("Shots", "fire"), Category("Hot Drinks", "coffee"), Category("Mocktails", "leaf"))
+        Category("Shots", "fire"), Category("Hot Drinks", "coffee"), Category("Mocktails", "leaf"), Category("Festive", "ice"))
     return Saved(l, cats, emptyList())
 }
 
@@ -288,10 +362,20 @@ class AppVM(app: Application) : AndroidViewModel(app) {
     private val gson = Gson()
 
     init {
+        val existed = file.exists()
         val s: Saved = try {
-            if (file.exists()) gson.fromJson(file.readText(), object : TypeToken<Saved>() {}.type) else seed()
+            if (existed) gson.fromJson(file.readText(), object : TypeToken<Saved>() {}.type) else seed()
         } catch (e: Exception) { seed() }
         recipes.addAll(s.recipes); categories.addAll(s.categories); bar.addAll(s.bar)
+        val sd = seed()
+        val prefs = app.getSharedPreferences("meta", 0)
+        if (existed) {
+            val done = prefs.getInt("seedN", 119)
+            val have = recipes.map { it.id }.toSet()
+            sd.recipes.drop(done).filter { it.id !in have }.forEach { recipes.add(it) }
+            sd.categories.filter { c -> categories.none { it.name == c.name } }.forEach { categories.add(it) }
+        }
+        prefs.edit().putInt("seedN", sd.recipes.size).apply()
         save()
     }
 
@@ -359,6 +443,24 @@ class AppVM(app: Application) : AndroidViewModel(app) {
         return bar.filter { b -> b.ml > 0 && alts.any { norm(b.name).contains(it) } }
     }
     fun alternatives(n: String) = alternativeItems(n).map { it.name }.distinct()
+
+    fun shopping(): List<Shop> {
+        val un = LinkedHashMap<String, MutableList<String>>()
+        val tot = HashMap<String, Int>()
+        val disp = HashMap<String, String>()
+        for (r in recipes) {
+            val m = missing(r)
+            for (ing in m) {
+                val k = norm(ing.name)
+                disp.putIfAbsent(k, ing.name.trim())
+                tot[k] = (tot[k] ?: 0) + 1
+                if (m.size == 1) un.getOrPut(k) { mutableListOf() }.add(r.name)
+            }
+        }
+        return tot.keys.map { k -> Shop(disp[k]!!, un[k] ?: emptyList(), tot[k]!!) }
+            .sortedWith(compareByDescending<Shop> { it.unlocks.size }.thenByDescending { it.total })
+            .take(40)
+    }
 
     fun plan(r: Recipe): List<Use> = r.ingredients.mapNotNull { ing ->
         if (isFree(ing.name)) return@mapNotNull null

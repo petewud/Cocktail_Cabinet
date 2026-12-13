@@ -51,7 +51,17 @@ val ICONS: Map<String, ImageVector> = linkedMapOf(
     "trophy" to Icons.Filled.EmojiEvents, "leaf" to Icons.Filled.Eco, "flower" to Icons.Filled.LocalFlorist,
     "night" to Icons.Filled.Nightlife, "sun" to Icons.Filled.WbSunny, "bolt" to Icons.Filled.Bolt,
     "drink" to Icons.Filled.LocalDrink, "spa" to Icons.Filled.Spa, "food" to Icons.Filled.Restaurant,
-    "star" to Icons.Filled.Star
+    "star" to Icons.Filled.Star,
+    "anchor" to Icons.Filled.Anchor, "cloud" to Icons.Filled.Cloud, "diamond" to Icons.Filled.Diamond,
+    "fastfood" to Icons.Filled.Fastfood, "grain" to Icons.Filled.Grain, "home" to Icons.Filled.Home,
+    "cafe" to Icons.Filled.LocalCafe, "music" to Icons.Filled.MusicNote, "park" to Icons.Filled.Park,
+    "pool" to Icons.Filled.Pool, "sailing" to Icons.Filled.Sailing, "moon" to Icons.Filled.Nightlight,
+    "forest" to Icons.Filled.Forest, "mountain" to Icons.Filled.Landscape, "water" to Icons.Filled.WaterDrop,
+    "tea" to Icons.Filled.EmojiFoodBeverage, "flight" to Icons.Filled.Flight, "globe" to Icons.Filled.Public,
+    "cottage" to Icons.Filled.Cottage, "casino" to Icons.Filled.Casino, "fireplace" to Icons.Filled.Fireplace,
+    "umbrella" to Icons.Filled.Umbrella, "pets" to Icons.Filled.Pets, "mood" to Icons.Filled.Mood,
+    "rocket" to Icons.Filled.RocketLaunch, "bed" to Icons.Filled.Bedtime, "idea" to Icons.Filled.Lightbulb,
+    "kitchen" to Icons.Filled.Kitchen
 )
 fun iconFor(k: String): ImageVector = ICONS[k] ?: Icons.Filled.LocalBar
 
@@ -261,7 +271,7 @@ fun CategoryDialog(title: String, initialName: String, initialIcon: String, onDe
                 OutlinedTextField(t, { t = it }, singleLine = true, label = { Text("Name") })
                 Spacer(Modifier.height(12.dp))
                 Text("Icon", style = MaterialTheme.typography.labelLarge)
-                ICONS.entries.chunked(5).forEach { row ->
+                ICONS.entries.chunked(6).forEach { row ->
                     Row {
                         row.forEach { (k, v) ->
                             IconButton(onClick = { icon = k },
@@ -472,7 +482,7 @@ fun RecipeEditor(vm: AppVM, start: Recipe, onDone: () -> Unit, onCancel: () -> U
 }
 
 @Composable
-fun BarTab(vm: AppVM) {
+fun BottlesView(vm: AppVM) {
     val ctx = LocalContext.current
     var name by remember { mutableStateOf("") }
     var ml by remember { mutableStateOf("") }
@@ -561,6 +571,59 @@ fun BarTab(vm: AppVM) {
                     val s = size.toIntOrNull() ?: full0
                     vm.setBar(id, (left.toIntOrNull() ?: item.ml).coerceAtLeast(0), s); editId = null }) { Text("Save") } },
                 dismissButton = { TextButton(onClick = { editId = null }) { Text("Cancel") } })
+        }
+    }
+}
+
+@Composable
+fun BarTab(vm: AppVM) {
+    var view by rememberSaveable { mutableIntStateOf(0) }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = view == 0, onClick = { view = 0 }, label = { Text("Bottles") },
+                leadingIcon = { Icon(Icons.Default.LocalBar, null, Modifier.size(18.dp)) })
+            FilterChip(selected = view == 1, onClick = { view = 1 }, label = { Text("Shopping list") },
+                leadingIcon = { Icon(Icons.Default.ShoppingCart, null, Modifier.size(18.dp)) })
+        }
+        if (view == 0) BottlesView(vm) else ShoppingView(vm)
+    }
+}
+
+@Composable
+fun ShoppingView(vm: AppVM) {
+    val list = vm.shopping()
+    if (list.isEmpty()) {
+        Centered("Nothing to suggest. You can already make everything, or your bar is empty.")
+    } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp)) {
+        item {
+            Text("Buy these to unlock more cocktails. Tap + once you have one to add it to your bar.",
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 8.dp))
+        }
+        items(list, key = { it.name }) { s ->
+            ListItem(
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                headlineContent = { Text(s.name, fontWeight = FontWeight.SemiBold) },
+                supportingContent = {
+                    Text(
+                        if (s.unlocks.isNotEmpty())
+                            s.unlocks.take(4).joinToString(", ") + (if (s.unlocks.size > 4) " +${s.unlocks.size - 4} more" else "")
+                        else "In ${s.total} recipes that also need other items",
+                        style = MaterialTheme.typography.bodySmall)
+                },
+                trailingContent = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (s.unlocks.isNotEmpty()) Surface(shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.22f)) {
+                            Text("Unlocks ${s.unlocks.size}", color = MaterialTheme.colorScheme.secondary,
+                                fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp))
+                        }
+                        IconButton(onClick = { vm.addBar(s.name, defaultSize(s.name)) }) {
+                            Icon(Icons.Default.AddCircle, "Add to bar", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                })
+            HorizontalDivider(color = Color(0x22FFFFFF))
         }
     }
 }
